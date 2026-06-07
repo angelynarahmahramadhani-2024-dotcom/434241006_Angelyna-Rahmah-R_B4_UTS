@@ -22,7 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscure = true;
 
   @override
-  void dispose() {
+  void dispose() {  
     _usernameCtrl.dispose();
     _passwordCtrl.dispose();
     super.dispose();
@@ -184,37 +184,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
                     const SizedBox(height: 20),
 
-                    // Demo hints
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            '💡 Demo Login',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          _demoHint('Admin', 'admin'),
-                          _demoHint('Helpdesk', 'helpdesk1'),
-                          _demoHint('User', 'user1'),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Password: bebas',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: Colors.white.withValues(alpha: 0.6),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ).animate().fadeIn(delay: 600.ms),
-
                     const Spacer(),
 
                     // Register link
@@ -252,37 +221,4 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Widget _demoHint(String role, String username) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            '$role: ',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.5),
-              fontSize: 12,
-            ),
-          ),
-          GestureDetector(
-            onTap: () {
-              _usernameCtrl.text = username;
-              _passwordCtrl.text = '123456';
-            },
-            child: Text(
-              username,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                decoration: TextDecoration.underline,
-                decorationColor: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

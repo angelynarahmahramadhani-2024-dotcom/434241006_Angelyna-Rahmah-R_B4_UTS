@@ -4,21 +4,54 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/widgets/status_badge.dart';
+import '../../../../core/widgets/loading_indicator.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../tickets/domain/entities/ticket_entity.dart';
+import '../../domain/entities/ticket_stats.dart';
 
-class DashboardScreen extends StatelessWidget {
+class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
+
+  @override
+  State<DashboardScreen> createState() => _DashboardScreenState();
+}
+
+class _DashboardScreenState extends State<DashboardScreen> {
+  TicketStats? _stats;
+  List<TicketEntity> _recentTickets = [];
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final stats = await SupabaseService.getStats();
+    final tickets = await SupabaseService.getTickets();
+    if (mounted) {
+      setState(() {
+        _stats = stats;
+        _recentTickets = tickets.take(5).toList();
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final user = context.read<AuthBloc>().currentUser;
-    final stats = MockDataService.stats;
-    final recentTickets = MockDataService.tickets.take(5).toList();
+    final stats = _stats ?? const TicketStats(total: 0, open: 0, inProgress: 0, resolved: 0, closed: 0);
+    final recentTickets = _recentTickets;
     final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (_isLoading) {
+      return const Scaffold(body: Center(child: LoadingIndicator()));
+    }
 
     return Scaffold(
       body: SafeArea(

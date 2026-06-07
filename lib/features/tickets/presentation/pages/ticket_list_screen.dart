@@ -3,7 +3,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../../core/widgets/loading_indicator.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -29,7 +29,16 @@ class _TicketListScreenState extends State<TicketListScreen> with SingleTickerPr
   void initState() {
     super.initState();
     _tabController = TabController(length: _tabs.length, vsync: this);
-    _allTickets = MockDataService.tickets;
+    _loadTickets();
+  }
+
+  Future<void> _loadTickets() async {
+    final tickets = await SupabaseService.getTickets();
+    if (mounted) {
+      setState(() {
+        _allTickets = tickets;
+      });
+    }
   }
 
   @override
@@ -123,18 +132,22 @@ class _TicketListScreenState extends State<TicketListScreen> with SingleTickerPr
                 }
                 return RefreshIndicator(
                   onRefresh: () async {
-                    setState(() {
-                      _allTickets = MockDataService.tickets;
-                    });
+                    _loadTickets();
                   },
                   child: ListView.builder(
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     itemCount: tickets.length,
                     itemBuilder: (context, index) {
-                      return _TicketCard(ticket: tickets[index])
-                          .animate()
-                          .fadeIn(delay: Duration(milliseconds: 50 * index))
-                          .slideY(begin: 0.05);
+                      return GestureDetector(
+                        onTap: () async {
+                          await context.push('/ticket/${tickets[index].id}');
+                          _loadTickets(); // refresh setelah kembali dari detail
+                        },
+                        child: _TicketCard(ticket: tickets[index])
+                            .animate()
+                            .fadeIn(delay: Duration(milliseconds: 50 * index))
+                            .slideY(begin: 0.05),
+                      );
                     },
                   ),
                 );
@@ -145,7 +158,12 @@ class _TicketListScreenState extends State<TicketListScreen> with SingleTickerPr
       ),
       floatingActionButton: (user?.isUser ?? true)
           ? FloatingActionButton.extended(
-              onPressed: () => context.push('/create-ticket'),
+              onPressed: () async {
+                final result = await context.push('/create-ticket');
+                if (result == true) {
+                  _loadTickets(); // refresh setelah tiket baru dibuat
+                }
+              },
               icon: const Icon(Icons.add_rounded),
               label: const Text('Buat Tiket'),
             ).animate().fadeIn(delay: 500.ms).scale(begin: const Offset(0.8, 0.8))
@@ -169,7 +187,6 @@ class _TicketCard extends StatelessWidget {
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
-          onTap: () => context.push('/ticket/${ticket.id}'),
           borderRadius: BorderRadius.circular(16),
           child: Container(
             padding: const EdgeInsets.all(16),

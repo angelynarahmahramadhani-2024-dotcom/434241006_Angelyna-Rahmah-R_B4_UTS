@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -22,17 +22,30 @@ class TicketDetailScreen extends StatefulWidget {
 class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTickerProviderStateMixin {
   late TabController _detailTabCtrl;
   final _commentCtrl = TextEditingController();
-  late TicketEntity ticket;
-  late List<CommentEntity> comments;
-  late List<TicketLog> logs;
+  TicketEntity? ticket;
+  List<CommentEntity> comments = [];
+  List<TicketLog> logs = [];
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _detailTabCtrl = TabController(length: 3, vsync: this);
-    ticket = MockDataService.tickets.firstWhere((t) => t.id == widget.ticketId);
-    comments = MockDataService.getCommentsForTicket(widget.ticketId);
-    logs = MockDataService.getLogsForTicket(widget.ticketId);
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final t = await SupabaseService.getTicketById(widget.ticketId);
+    final c = await SupabaseService.getCommentsForTicket(widget.ticketId);
+    final l = await SupabaseService.getLogsForTicket(widget.ticketId);
+    if (mounted) {
+      setState(() {
+        ticket = t;
+        comments = c;
+        logs = l;
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -48,9 +61,18 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
     final user = context.read<AuthBloc>().currentUser;
     final isStaff = user?.isStaff ?? false;
 
+    if (_isLoading || ticket == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Memuat...')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    final t = ticket!;
+
     return Scaffold(
       appBar: AppBar(
-        title: Text('Tiket #${ticket.id}'),
+        title: Text('Tiket #${t.id}'),
         actions: [
           if (isStaff)
             PopupMenuButton<String>(
@@ -83,7 +105,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  ticket.title,
+                  t.title,
                   style: theme.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
@@ -94,8 +116,8 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    StatusBadge(status: ticket.status),
-                    PriorityBadge(priority: ticket.priority),
+                    StatusBadge(status: t.status),
+                    PriorityBadge(priority: t.priority),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
@@ -108,7 +130,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                           Icon(Icons.category_outlined, size: 13, color: theme.colorScheme.primary),
                           const SizedBox(width: 4),
                           Text(
-                            ticket.categoryLabel,
+                            t.categoryLabel,
                             style: TextStyle(
                               color: theme.colorScheme.primary,
                               fontSize: 11,
@@ -124,16 +146,16 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                 // Meta info
                 Row(
                   children: [
-                    _MetaChip(icon: Icons.person_outline, label: ticket.reporterName ?? '-'),
+                    _MetaChip(icon: Icons.person_outline, label: t.reporterName ?? '-'),
                     const SizedBox(width: 12),
-                    _MetaChip(icon: Icons.access_time, label: DateFormatter.format(ticket.createdAt)),
+                    _MetaChip(icon: Icons.access_time, label: DateFormatter.format(t.createdAt)),
                   ],
                 ),
-                if (ticket.assigneeName != null) ...[
+                if (t.assigneeName != null) ...[
                   const SizedBox(height: 6),
                   _MetaChip(
                     icon: Icons.support_agent_rounded,
-                    label: 'Ditangani: ${ticket.assigneeName}',
+                    label: 'Ditangani: ${t.assigneeName}',
                   ),
                 ],
               ],
@@ -167,13 +189,13 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        ticket.description,
+                        t.description,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           height: 1.6,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.75),
                         ),
                       ),
-                      if (ticket.attachmentUrls.isNotEmpty) ...[
+                      if (t.attachmentUrls.isNotEmpty) ...[
                         const SizedBox(height: 24),
                         Text(
                           'Lampiran',
@@ -182,7 +204,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
-                          children: ticket.attachmentUrls.map((url) {
+                          children: t.attachmentUrls.map((url) {
                             return Container(
                               width: 80,
                               height: 80,
@@ -262,20 +284,23 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                           ),
                           const SizedBox(width: 8),
                           IconButton.filled(
-                            onPressed: () {
+                            onPressed: () async {
                               if (_commentCtrl.text.isNotEmpty) {
-                                setState(() {
-                                  comments.add(CommentEntity(
-                                    id: comments.length + 100,
-                                    ticketId: widget.ticketId,
-                                    authorId: user?.id ?? 'usr-003',
-                                    authorName: user?.fullName ?? 'User',
-                                    authorRole: user?.role ?? 'user',
-                                    body: _commentCtrl.text,
-                                    createdAt: DateTime.now(),
-                                  ));
-                                  _commentCtrl.clear();
-                                });
+                                final newComment = await SupabaseService.addComment(
+                                  ticketId: widget.ticketId,
+                                  authorId: user?.id ?? 'usr-003',
+                                  authorName: user?.fullName ?? 'User',
+                                  authorRole: user?.role ?? 'user',
+                                  body: _commentCtrl.text,
+                                );
+                                if (newComment != null) {
+                                  final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+                                  setState(() {
+                                    comments.add(newComment);
+                                    logs = updatedLogs;
+                                    _commentCtrl.clear();
+                                  });
+                                }
                               }
                             },
                             icon: const Icon(Icons.send_rounded, size: 20),
@@ -308,20 +333,33 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
     );
   }
 
-  void _handleAction(String action) {
+  void _handleAction(String action) async {
+    final user = context.read<AuthBloc>().currentUser;
     String message;
+    
     switch (action) {
       case 'assign':
         _showAssignDialog();
         return;
       case 'in_progress':
-        message = 'Tiket ditandai sedang diproses';
-        break;
       case 'resolved':
-        message = 'Tiket ditandai selesai';
-        break;
       case 'closed':
-        message = 'Tiket ditutup';
+        final updated = await SupabaseService.updateTicketStatus(
+          ticketId: widget.ticketId,
+          newStatus: action,
+          actorId: user?.id ?? 'usr-002',
+          actorName: user?.fullName ?? 'Helpdesk',
+        );
+        if (updated != null) {
+          final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+          setState(() {
+            ticket = updated;
+            logs = updatedLogs;
+          });
+          message = 'Status tiket diubah ke "${updated.statusLabel}"';
+        } else {
+          message = 'Gagal mengubah status';
+        }
         break;
       default:
         return;
@@ -332,36 +370,54 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
   }
 
   void _showAssignDialog() {
-    final helpdeskUsers = MockDataService.helpdeskUsers;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Tugaskan Tiket'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: helpdeskUsers.map((u) {
-            return ListTile(
-              leading: CircleAvatar(
-                backgroundColor: AppColors.primary.withValues(alpha: 0.1),
-                child: Text(u.initials, style: const TextStyle(fontSize: 13)),
-              ),
-              title: Text(u.fullName),
-              subtitle: Text(u.roleLabel),
-              onTap: () {
-                Navigator.pop(ctx);
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('Tiket ditugaskan ke ${u.fullName}'),
-                    backgroundColor: AppColors.resolved,
-                  ),
-                );
-              },
-            );
-          }).toList(),
+    final user = context.read<AuthBloc>().currentUser;
+    SupabaseService.getHelpdeskUsers().then((helpdeskUsers) {
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Tugaskan Tiket'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: helpdeskUsers.map((u) {
+              return ListTile(
+                leading: CircleAvatar(
+                  backgroundColor: AppColors.primary.withValues(alpha: 0.1),
+                  child: Text(u.initials, style: const TextStyle(fontSize: 13)),
+                ),
+                title: Text(u.fullName),
+                subtitle: Text(u.roleLabel),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final updated = await SupabaseService.assignTicket(
+                    ticketId: widget.ticketId,
+                    assigneeId: u.id,
+                    assigneeName: u.fullName,
+                    actorId: user?.id ?? 'usr-001',
+                    actorName: user?.fullName ?? 'Admin',
+                  );
+                  if (updated != null) {
+                    final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+                    setState(() {
+                      ticket = updated;
+                      logs = updatedLogs;
+                    });
+                  }
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Tiket ditugaskan ke ${u.fullName}'),
+                        backgroundColor: AppColors.resolved,
+                      ),
+                    );
+                  }
+                },
+              );
+            }).toList(),
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }
 

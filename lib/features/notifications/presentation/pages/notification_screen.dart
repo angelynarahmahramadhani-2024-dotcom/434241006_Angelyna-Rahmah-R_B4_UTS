@@ -3,7 +3,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/widgets/loading_indicator.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
@@ -17,18 +17,31 @@ class NotificationScreen extends StatefulWidget {
 }
 
 class _NotificationScreenState extends State<NotificationScreen> {
-  late List<NotificationEntity> _notifications;
+  List<NotificationEntity> _notifications = [];
+  bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
+    _loadNotifications();
+  }
+
+  Future<void> _loadNotifications() async {
     final userId = context.read<AuthBloc>().currentUser?.id ?? 'usr-003';
-    _notifications = MockDataService.getNotifications(userId);
+    final notifs = await SupabaseService.getNotifications(userId);
+    if (mounted) {
+      setState(() {
+        _notifications = notifs;
+        _isLoading = false;
+      });
+    }
   }
 
   int get _unreadCount => _notifications.where((n) => !n.isRead).length;
 
-  void _markAllRead() {
+  void _markAllRead() async {
+    final userId = context.read<AuthBloc>().currentUser?.id ?? 'usr-003';
+    await SupabaseService.markAllNotificationsRead(userId);
     setState(() {
       _notifications = _notifications.map((n) => n.copyWith(isRead: true)).toList();
     });
@@ -48,7 +61,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
             ),
         ],
       ),
-      body: _notifications.isEmpty
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : _notifications.isEmpty
           ? const EmptyState(
               icon: Icons.notifications_off_outlined,
               title: 'Tidak ada notifikasi',
@@ -62,10 +77,11 @@ class _NotificationScreenState extends State<NotificationScreen> {
                 final notif = _notifications[index];
                 return _NotificationTile(
                   notification: notif,
-                  onTap: () {
+                    onTap: () async {
                     setState(() {
                       _notifications[index] = notif.copyWith(isRead: true);
                     });
+                    await SupabaseService.markNotificationRead(notif.id);
                     if (notif.ticketId != null) {
                       context.push('/ticket/${notif.ticketId}');
                     }

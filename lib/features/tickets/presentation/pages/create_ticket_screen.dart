@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/utils/validators.dart';
+import '../../../../core/services/supabase_service.dart';
+import '../../../auth/presentation/bloc/auth_bloc.dart';
 
 class CreateTicketScreen extends StatefulWidget {
   const CreateTicketScreen({super.key});
@@ -48,7 +51,19 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isSubmitting = true);
-    await Future.delayed(const Duration(seconds: 1)); // simulate
+
+    final user = context.read<AuthBloc>().currentUser;
+
+    // Buat tiket di SupabaseService
+    await SupabaseService.createTicket(
+      title: _titleCtrl.text.trim(),
+      description: _descCtrl.text.trim(),
+      category: _category,
+      priority: _priority,
+      reporterId: user?.id ?? 'usr-003',
+      reporterName: user?.fullName ?? 'User',
+      attachmentUrls: _attachments,
+    );
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -57,7 +72,7 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
           backgroundColor: AppColors.resolved,
         ),
       );
-      context.pop();
+      context.pop(true); // return true agar list bisa refresh
     }
   }
 

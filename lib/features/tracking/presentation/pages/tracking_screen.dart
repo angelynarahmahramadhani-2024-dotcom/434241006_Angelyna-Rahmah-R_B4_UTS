@@ -1,28 +1,66 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../domain/entities/ticket_log.dart';
 import '../../../tickets/domain/entities/ticket_entity.dart';
 
-class TrackingScreen extends StatelessWidget {
+class TrackingScreen extends StatefulWidget {
   const TrackingScreen({super.key});
+
+  @override
+  State<TrackingScreen> createState() => _TrackingScreenState();
+}
+
+class _TrackingScreenState extends State<TrackingScreen> {
+  List<TicketEntity> _activeTickets = [];
+  Map<int, List<TicketLog>> _logsMap = {};
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadData();
+  }
+
+  Future<void> _loadData() async {
+    final tickets = await SupabaseService.getTickets();
+    final activeTickets = tickets
+        .where((t) => t.status == 'open' || t.status == 'in_progress')
+        .toList();
+
+    final Map<int, List<TicketLog>> logsMap = {};
+    for (final ticket in activeTickets) {
+      logsMap[ticket.id] = await SupabaseService.getLogsForTicket(ticket.id);
+    }
+
+    if (mounted) {
+      setState(() {
+        _activeTickets = activeTickets;
+        _logsMap = logsMap;
+        _isLoading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    // Show active tickets for tracking
-    final activeTickets = MockDataService.tickets
-        .where((t) => t.status == 'open' || t.status == 'in_progress')
-        .toList();
+
+    if (_isLoading) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Tracking Tiket')),
+        body: const Center(child: CircularProgressIndicator()),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('Tracking Tiket'),
       ),
-      body: activeTickets.isEmpty
+      body: _activeTickets.isEmpty
           ? Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -35,10 +73,10 @@ class TrackingScreen extends StatelessWidget {
             )
           : ListView.builder(
               padding: const EdgeInsets.all(16),
-              itemCount: activeTickets.length,
+              itemCount: _activeTickets.length,
               itemBuilder: (context, index) {
-                final ticket = activeTickets[index];
-                final logs = MockDataService.getLogsForTicket(ticket.id);
+                final ticket = _activeTickets[index];
+                final logs = _logsMap[ticket.id] ?? [];
                 return _TrackingCard(ticket: ticket, logs: logs)
                     .animate()
                     .fadeIn(delay: Duration(milliseconds: 100 * index))

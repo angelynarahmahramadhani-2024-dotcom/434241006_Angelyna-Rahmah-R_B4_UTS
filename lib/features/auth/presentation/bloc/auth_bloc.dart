@@ -1,7 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
 import '../../domain/entities/user_entity.dart';
-import '../../../../core/services/mock_data_service.dart';
+import '../../../../core/services/supabase_service.dart';
 
 // ── Events ──
 abstract class AuthEvent extends Equatable {
@@ -117,9 +117,8 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(AuthLoading());
-    await Future.delayed(const Duration(milliseconds: 1200)); // simulate API
 
-    final user = MockDataService.login(event.username, event.password);
+    final user = await SupabaseService.login(event.username, event.password);
     if (user != null) {
       _currentUser = user;
       emit(AuthAuthenticated(user));
@@ -134,19 +133,20 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(AuthLoading());
-    await Future.delayed(const Duration(milliseconds: 1500));
 
-    // Demo: create mock user
-    final newUser = UserEntity(
-      id: 'usr-new-${DateTime.now().millisecondsSinceEpoch}',
-      username: event.username,
+    final newUser = await SupabaseService.register(
       fullName: event.fullName,
+      username: event.username,
       email: event.email,
-      role: 'user',
-      createdAt: DateTime.now(),
+      password: event.password,
     );
-    _currentUser = newUser;
-    emit(AuthAuthenticated(newUser));
+    if (newUser != null) {
+      _currentUser = newUser;
+      emit(AuthAuthenticated(newUser));
+    } else {
+      emit(AuthError('Gagal mendaftar. Username atau email sudah digunakan.'));
+      emit(AuthUnauthenticated());
+    }
   }
 
   Future<void> _onLogoutRequested(
