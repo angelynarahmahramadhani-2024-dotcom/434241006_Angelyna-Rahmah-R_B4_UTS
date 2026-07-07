@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../features/auth/domain/entities/user_entity.dart';
 import '../../features/tickets/domain/entities/ticket_entity.dart';
@@ -6,7 +8,7 @@ import '../../features/dashboard/domain/entities/ticket_stats.dart';
 import '../../features/notifications/domain/entities/notification_entity.dart';
 import '../../features/tracking/domain/entities/ticket_log.dart';
 
-/// Service untuk koneksi ke Supabase REST API
+/// Service untuk koneksi ke Supabase REST API + Auth + Storage
 class SupabaseService {
   static SupabaseClient get _client => Supabase.instance.client;
 
@@ -22,6 +24,7 @@ class SupabaseService {
       email: map['email'] as String,
       role: map['role'] as String,
       avatarUrl: map['avatar_url'] as String?,
+      isActive: map['is_active'] as bool? ?? true,
       createdAt: DateTime.parse(map['created_at'] as String),
     );
   }
@@ -86,18 +89,116 @@ class SupabaseService {
   }
 
   // ═══════════════════════════════════════════════════════════
-  //  AUTH API
+  //  AUTH API (Supabase Auth)
   // ═══════════════════════════════════════════════════════════
 
-  /// POST /rest/v1/users?select=*&username=eq.{username}
-  /// Login: cari user berdasarkan username dan password
-  static Future<UserEntity?> login(String username, String password) async {
+  /// Login: Supabase Auth signInWithPassword
+  /// Mendukung login via email ATAU username
+  static Future<UserEntity?> login(String emailOrUsername, String password) async {
+    try {
+      String email = emailOrUsername;
+
+      // Jika bukan format email, lookup email berdasarkan username via RPC
+      if (!emailOrUsername.contains('@')) {
+        final emailResult = await _client.rpc(
+          'get_email_by_username',
+          params: {'p_username': emailOrUsername},
+        );
+        if (emailResult == null) return null;
+        email = emailResult as String;
+      }
+
+      // Sign in dengan Supabase Auth
+      final authResponse = await _client.auth.signInWithPassword(
+        email: email,
+        password: password,
+      );
+
+      if (authResponse.user == null) return null;
+
+      // Ambil profil user dari tabel users
+      final user = await getUserProfile(authResponse.user!.id);
+
+      // Cek apakah akun aktif
+      if (user == null || !user.isActive) {
+        await _client.auth.signOut();
+        return null;
+      }
+
+      return user;
+    } catch (e) {
+      debugPrint('❌ LOGIN ERROR: $e');
+      return null;
+    }
+  }
+
+  /// Register: Supabase Auth signUp + simpan profil ke tabel users
+  static Future<UserEntity?> register({
+    required String fullName,
+    required String username,
+    required String email,
+    required String password,
+  }) async {
+    try {
+      // Sign up dengan Supabase Auth
+      final authResponse = await _client.auth.signUp(
+        email: email,
+        password: password,
+      );
+
+      if (authResponse.user == null) return null;
+
+      // Simpan profil ke tabel users (id = auth user id)
+      final response = await _client.from('users').insert({
+        'id': authResponse.user!.id,
+        'username': username,
+        'full_name': fullName,
+        'email': email,
+        'role': 'user',
+      }).select().single();
+
+      return _mapToUser(response);
+    } catch (e) {
+      debugPrint('❌ REGISTER ERROR: $e');
+      return null;
+    }
+  }
+
+  /// Reset Password: kirim email reset via Supabase Auth
+  static Future<bool> resetPassword(String email) async {
+    try {
+      await _client.auth.resetPasswordForEmail(email);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// Logout: Supabase Auth signOut
+  static Future<void> logout() async {
+    try {
+      await _client.auth.signOut();
+    } catch (_) {}
+  }
+
+  /// Cek session saat ini dan ambil profil user
+  static Future<UserEntity?> getCurrentUser() async {
+    try {
+      final session = _client.auth.currentSession;
+      if (session == null) return null;
+      return getUserProfile(session.user.id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// Ambil profil user berdasarkan auth UID
+  static Future<UserEntity?> getUserProfile(String uid) async {
     try {
       final response = await _client
           .from('users')
           .select()
-          .eq('username', username)
-          .eq('password', password)
+          .eq('id', uid)
           .maybeSingle();
 
       if (response == null) return null;
@@ -107,37 +208,14 @@ class SupabaseService {
     }
   }
 
-  /// POST /rest/v1/users
-  /// Register: buat user baru
-  static Future<UserEntity?> register({
-    required String fullName,
-    required String username,
-    required String email,
-    required String password,
-  }) async {
-    try {
-      final response = await _client.from('users').insert({
-        'username': username,
-        'full_name': fullName,
-        'email': email,
-        'password': password,
-        'role': 'user',
-      }).select().single();
-
-      return _mapToUser(response);
-    } catch (e) {
-      return null;
-    }
-  }
-
-  /// GET /rest/v1/users?select=*&role=in.(admin,helpdesk)
-  /// Mendapatkan daftar user helpdesk/admin (untuk assign tiket)
+  /// Mendapatkan daftar user helpdesk (untuk assign tiket)
   static Future<List<UserEntity>> getHelpdeskUsers() async {
     try {
       final response = await _client
           .from('users')
           .select()
-          .inFilter('role', ['admin', 'helpdesk'])
+          .eq('role', 'helpdesk')
+          .eq('is_active', true)
           .order('full_name');
 
       return (response as List).map((e) => _mapToUser(e)).toList();
@@ -146,20 +224,85 @@ class SupabaseService {
     }
   }
 
+  /// Mendapatkan semua user (untuk admin user management)
+  static Future<List<UserEntity>> getAllUsers() async {
+    try {
+      final response = await _client
+          .from('users')
+          .select()
+          .order('created_at', ascending: false);
+
+      return (response as List).map((e) => _mapToUser(e)).toList();
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /// Update role user (admin only)
+  static Future<bool> updateUserRole(String userId, String newRole) async {
+    try {
+      await _client
+          .from('users')
+          .update({'role': newRole})
+          .eq('id', userId);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  /// Toggle status aktif user (admin only, soft-delete)
+  static Future<bool> toggleUserActive(String userId, bool isActive) async {
+    try {
+      await _client
+          .from('users')
+          .update({'is_active': isActive})
+          .eq('id', userId);
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  FILE UPLOAD (Supabase Storage)
+  // ═══════════════════════════════════════════════════════════
+
+  /// Upload file ke Supabase Storage, return public URL
+  static Future<String?> uploadFile({
+    required String bucket,
+    required String path,
+    required Uint8List fileBytes,
+  }) async {
+    try {
+      await _client.storage.from(bucket).uploadBinary(path, fileBytes);
+      return _client.storage.from(bucket).getPublicUrl(path);
+    } catch (e) {
+      return null;
+    }
+  }
+
   // ═══════════════════════════════════════════════════════════
   //  TICKET API
   // ═══════════════════════════════════════════════════════════
 
-  /// GET /rest/v1/tickets?select=*&order=created_at.desc
-  /// Mendapatkan semua tiket (urut terbaru)
-  static Future<List<TicketEntity>> getTickets() async {
+  /// Mendapatkan semua tiket (urut terbaru, dengan pagination opsional)
+  static Future<List<TicketEntity>> getTickets({int? limit, int? offset}) async {
     try {
-      final response = await _client
+      final query = _client
           .from('tickets')
           .select()
           .order('created_at', ascending: false);
 
-      return (response as List).map((e) => _mapToTicket(e)).toList();
+      final List response;
+      if (limit != null) {
+        final from = offset ?? 0;
+        response = await query.range(from, from + limit - 1);
+      } else {
+        response = await query;
+      }
+
+      return response.map((e) => _mapToTicket(e as Map<String, dynamic>)).toList();
     } catch (e) {
       return [];
     }
@@ -266,7 +409,52 @@ class SupabaseService {
   }
 
   /// PATCH /rest/v1/tickets?id=eq.{ticketId}
-  /// Assign tiket ke petugas
+  /// Admin menerima/membuka tiket (OPEN → ASSIGNED)
+  static Future<TicketEntity?> acceptTicket({
+    required int ticketId,
+    required String actorId,
+    required String actorName,
+  }) async {
+    try {
+      final oldTicket = await getTicketById(ticketId);
+      if (oldTicket == null) return null;
+
+      // Hanya bisa menerima tiket berstatus 'open'
+      if (oldTicket.status != 'open') return oldTicket;
+
+      final response = await _client.from('tickets').update({
+        'status': 'assigned',
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', ticketId).select().single();
+
+      final updated = _mapToTicket(response);
+
+      // Log status_changed: Baru → Ditugaskan
+      await addLog(
+        ticketId: ticketId,
+        actorId: actorId,
+        actorName: actorName,
+        action: 'status_changed',
+        oldValue: oldTicket.statusLabel,
+        newValue: updated.statusLabel,
+      );
+
+      // Notifikasi ke reporter
+      await _addNotification(
+        userId: oldTicket.reporterId,
+        title: 'Tiket #$ticketId diterima',
+        body: '$actorName telah menerima tiket Anda',
+        ticketId: ticketId,
+      );
+
+      return updated;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /// PATCH /rest/v1/tickets?id=eq.{ticketId}
+  /// Assign tiket ke petugas helpdesk (ASSIGNED → IN_PROGRESS)
   static Future<TicketEntity?> assignTicket({
     required int ticketId,
     required String assigneeId,
@@ -281,12 +469,13 @@ class SupabaseService {
       final response = await _client.from('tickets').update({
         'assignee_id': assigneeId,
         'assignee_name': assigneeName,
+        'status': 'in_progress',
         'updated_at': DateTime.now().toIso8601String(),
       }).eq('id', ticketId).select().single();
 
       final updated = _mapToTicket(response);
 
-      // Tambah log
+      // Log 1: assigned (siapa yang ditugaskan)
       await addLog(
         ticketId: ticketId,
         actorId: actorId,
@@ -295,7 +484,17 @@ class SupabaseService {
         newValue: assigneeName,
       );
 
-      // Tambah notifikasi ke reporter
+      // Log 2: status_changed (Ditugaskan → Diproses)
+      await addLog(
+        ticketId: ticketId,
+        actorId: actorId,
+        actorName: actorName,
+        action: 'status_changed',
+        oldValue: oldTicket.statusLabel,
+        newValue: updated.statusLabel,
+      );
+
+      // Notifikasi ke reporter
       await _addNotification(
         userId: oldTicket.reporterId,
         title: 'Tiket #$ticketId ditugaskan',
@@ -303,9 +502,33 @@ class SupabaseService {
         ticketId: ticketId,
       );
 
+      // Notifikasi ke assignee (helpdesk)
+      await _addNotification(
+        userId: assigneeId,
+        title: 'Tiket baru ditugaskan',
+        body: 'Anda telah ditugaskan untuk tiket #$ticketId: "${oldTicket.title}".',
+        ticketId: ticketId,
+      );
+
       return updated;
     } catch (e) {
       return null;
+    }
+  }
+
+  /// DELETE /rest/v1/tickets?id=eq.{ticketId}
+  /// Hapus tiket (admin only)
+  static Future<bool> deleteTicket(int ticketId) async {
+    try {
+      // Hapus data terkait terlebih dahulu
+      await _client.from('comments').delete().eq('ticket_id', ticketId);
+      await _client.from('ticket_logs').delete().eq('ticket_id', ticketId);
+      await _client.from('notifications').delete().eq('ticket_id', ticketId);
+      // Hapus tiket
+      await _client.from('tickets').delete().eq('id', ticketId);
+      return true;
+    } catch (e) {
+      return false;
     }
   }
 
@@ -378,17 +601,35 @@ class SupabaseService {
   //  NOTIFICATION API
   // ═══════════════════════════════════════════════════════════
 
-  /// GET /rest/v1/notifications?select=*&user_id=eq.{userId}&order=created_at.desc
-  /// Mendapatkan notifikasi untuk user tertentu
-  static Future<List<NotificationEntity>> getNotifications(String userId) async {
+  /// Mendapatkan stream notifikasi realtime (limit 50 terbaru)
+  static Stream<List<NotificationEntity>> getNotificationsStream(String userId) {
+    return _client
+        .from('notifications')
+        .stream(primaryKey: ['id'])
+        .eq('user_id', userId)
+        .order('created_at', ascending: false)
+        .limit(50)
+        .map((list) => list.map((e) => _mapToNotification(e)).toList());
+  }
+
+  /// Mendapatkan notifikasi (dengan pagination opsional)
+  static Future<List<NotificationEntity>> getNotifications(String userId, {int? limit, int? offset}) async {
     try {
-      final response = await _client
+      final query = _client
           .from('notifications')
           .select()
           .eq('user_id', userId)
           .order('created_at', ascending: false);
 
-      return (response as List).map((e) => _mapToNotification(e)).toList();
+      final List response;
+      if (limit != null) {
+        final from = offset ?? 0;
+        response = await query.range(from, from + limit - 1);
+      } else {
+        response = await query;
+      }
+
+      return response.map((e) => _mapToNotification(e as Map<String, dynamic>)).toList();
     } catch (e) {
       return [];
     }
@@ -486,28 +727,55 @@ class SupabaseService {
   //  DASHBOARD / STATISTICS API
   // ═══════════════════════════════════════════════════════════
 
-  /// GET /rest/v1/tickets?select=status
-  /// Menghitung statistik tiket
-  static Future<TicketStats> getStats() async {
+  /// Menghitung statistik tiket (dengan filter role opsional)
+  static Future<TicketStats> getStats({String? userId, String? role}) async {
     try {
-      final response = await _client.from('tickets').select('status');
-      final list = response as List;
+      var query = _client.from('tickets').select('status, reporter_id, assignee_id');
+
+      // Filter berdasarkan role
+      if (role == 'user' && userId != null) {
+        query = query.eq('reporter_id', userId);
+      } else if (role == 'helpdesk' && userId != null) {
+        query = query.eq('assignee_id', userId);
+      }
+      // Admin: tidak ada filter (lihat semua)
+
+      final list = await query as List;
 
       return TicketStats(
         total: list.length,
         open: list.where((t) => t['status'] == 'open').length,
+        assigned: list.where((t) => t['status'] == 'assigned').length,
         inProgress: list.where((t) => t['status'] == 'in_progress').length,
-        resolved: list.where((t) => t['status'] == 'resolved').length,
         closed: list.where((t) => t['status'] == 'closed').length,
       );
     } catch (e) {
       return const TicketStats(
         total: 0,
         open: 0,
+        assigned: 0,
         inProgress: 0,
-        resolved: 0,
         closed: 0,
       );
     }
+  }
+
+  /// Mendapatkan stream tiket realtime
+  static Stream<List<TicketEntity>> getTicketsStream() {
+    return _client
+        .from('tickets')
+        .stream(primaryKey: ['id'])
+        .order('created_at', ascending: false)
+        .map((list) => list.map((e) => _mapToTicket(e)).toList());
+  }
+
+  /// Mendapatkan stream log realtime untuk tiket tertentu
+  static Stream<List<TicketLog>> getLogsStream(int ticketId) {
+    return _client
+        .from('ticket_logs')
+        .stream(primaryKey: ['id'])
+        .eq('ticket_id', ticketId)
+        .order('created_at', ascending: true)
+        .map((list) => list.map((e) => _mapToLog(e)).toList());
   }
 }

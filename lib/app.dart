@@ -4,6 +4,7 @@ import 'core/theme/app_theme.dart';
 import 'core/router/app_router.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/profile/presentation/bloc/theme_cubit.dart';
+import 'core/widgets/in_app_notification_banner.dart';
 
 class HelpdeskApp extends StatelessWidget {
   const HelpdeskApp({super.key});
@@ -27,6 +28,9 @@ class HelpdeskApp extends StatelessWidget {
             darkTheme: AppTheme.darkTheme,
             themeMode: themeMode,
             routerConfig: router,
+            builder: (context, child) {
+              return InAppNotificationWrapper(child: child!);
+            },
           );
         },
       ),

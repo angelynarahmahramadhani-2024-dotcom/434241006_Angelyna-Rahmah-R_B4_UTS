@@ -4,15 +4,32 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/supabase_service.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../../core/widgets/loading_indicator.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../tickets/domain/entities/ticket_entity.dart';
 import '../../domain/entities/ticket_stats.dart';
+import '../../../notifications/domain/entities/notification_entity.dart';
+import '../../domain/usecases/get_stats_usecase.dart';
+import '../../data/repositories/supabase_dashboard_repository.dart';
+import '../../../tickets/domain/usecases/get_tickets_usecase.dart';
+import '../../../tickets/data/repositories/supabase_ticket_repository.dart';
+import '../../../notifications/domain/usecases/get_notifications_stream_usecase.dart';
+import '../../../notifications/data/repositories/supabase_notification_repository.dart';
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  final GetStatsUseCase getStatsUseCase;
+  final GetTicketsUseCase getTicketsUseCase;
+  final GetNotificationsStreamUseCase getNotificationsStreamUseCase;
+
+  DashboardScreen({
+    super.key,
+    GetStatsUseCase? getStatsUseCase,
+    GetTicketsUseCase? getTicketsUseCase,
+    GetNotificationsStreamUseCase? getNotificationsStreamUseCase,
+  })  : getStatsUseCase = getStatsUseCase ?? GetStatsUseCase(SupabaseDashboardRepository()),
+        getTicketsUseCase = getTicketsUseCase ?? GetTicketsUseCase(SupabaseTicketRepository()),
+        getNotificationsStreamUseCase = getNotificationsStreamUseCase ?? GetNotificationsStreamUseCase(SupabaseNotificationRepository());
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -30,12 +47,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _loadData() async {
-    final stats = await SupabaseService.getStats();
-    final tickets = await SupabaseService.getTickets();
+    // Beri jeda kecil agar header JWT Supabase sinkron setelah proses login
+    await Future.delayed(const Duration(milliseconds: 300));
+    if (!mounted) return;
+    
+    final user = context.read<AuthBloc>().currentUser;
+
+    // #7: Statistik per-role
+    final stats = await widget.getStatsUseCase.call(
+      userId: user?.id,
+      role: user?.role,
+    );
+
+    // Ambil tiket terbaru (filtered by role di server via RLS + query)
+    final tickets = await widget.getTicketsUseCase.call();
+    List<TicketEntity> filteredTickets = tickets;
+    if (user != null) {
+      if (user.isUser) {
+        filteredTickets = tickets.where((t) => t.reporterId == user.id).toList();
+      } else if (user.isHelpdesk) {
+        filteredTickets = tickets.where((t) => t.assigneeId == user.id).toList();
+      }
+    }
+
     if (mounted) {
       setState(() {
         _stats = stats;
-        _recentTickets = tickets.take(5).toList();
+        _recentTickets = filteredTickets.take(5).toList();
         _isLoading = false;
       });
     }
@@ -45,7 +83,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final user = context.read<AuthBloc>().currentUser;
-    final stats = _stats ?? const TicketStats(total: 0, open: 0, inProgress: 0, resolved: 0, closed: 0);
+    final stats = _stats ?? const TicketStats(total: 0, open: 0, assigned: 0, inProgress: 0, closed: 0);
     final recentTickets = _recentTickets;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -55,8 +93,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: CustomScrollView(
-          slivers: [
+        child: RefreshIndicator(
+          onRefresh: _loadData,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
             // ── Header ──
             SliverToBoxAdapter(
               child: Container(
@@ -125,16 +166,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                         // Notification bell
-                        IconButton(
-                          onPressed: () => context.push('/notifications'),
-                          icon: Badge(
-                            label: const Text('2'),
-                            child: Icon(
-                              Icons.notifications_outlined,
-                              color: Colors.white.withValues(alpha: 0.9),
-                              size: 26,
-                            ),
-                          ),
+                        StreamBuilder<List<NotificationEntity>>(
+                          stream: user != null
+                              ? widget.getNotificationsStreamUseCase.call(user.id)
+                              : null,
+                          builder: (context, snapshot) {
+                            final unreadCount = snapshot.hasData
+                                ? snapshot.data!.where((n) => !n.isRead).length
+                                : 0;
+
+                            return IconButton(
+                              onPressed: () => context.push('/notifications'),
+                              icon: unreadCount > 0
+                                  ? Badge(
+                                      label: Text('$unreadCount'),
+                                      child: Icon(
+                                        Icons.notifications_outlined,
+                                        color: Colors.white.withValues(alpha: 0.9),
+                                        size: 26,
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.notifications_outlined,
+                                      color: Colors.white.withValues(alpha: 0.9),
+                                      size: 26,
+                                    ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -158,7 +216,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               sliver: SliverToBoxAdapter(
                 child: Column(
                   children: [
-                    // Row 1: 3 cards
+                    // Row 1: 3 cards (Total, Baru, Ditugaskan)
                     Row(
                       children: [
                         Expanded(
@@ -183,28 +241,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: _StatCard(
-                            title: 'Diproses',
-                            value: stats.inProgress,
-                            icon: Icons.autorenew_rounded,
-                            color: AppColors.inProgress,
-                            gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFFBBF24)]),
+                            title: 'Ditugaskan',
+                            value: stats.assigned,
+                            icon: Icons.person_add_alt_1_rounded,
+                            color: AppColors.assigned,
+                            gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), Color(0xFFA78BFA)]),
                           ).animate().fadeIn(delay: 300.ms).slideY(begin: 0.1),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
-                    // Row 2: 2 cards centered
+                    // Row 2: 2 cards centered (Diproses, Ditutup)
                     Row(
                       children: [
                         const Spacer(),
                         Expanded(
                           flex: 2,
                           child: _StatCard(
-                            title: 'Selesai',
-                            value: stats.resolved,
-                            icon: Icons.check_circle_outline_rounded,
-                            color: AppColors.resolved,
-                            gradient: const LinearGradient(colors: [Color(0xFF10B981), Color(0xFF34D399)]),
+                            title: 'Diproses',
+                            value: stats.inProgress,
+                            icon: Icons.autorenew_rounded,
+                            color: AppColors.inProgress,
+                            gradient: const LinearGradient(colors: [Color(0xFFF59E0B), Color(0xFFFBBF24)]),
                           ).animate().fadeIn(delay: 400.ms).slideY(begin: 0.1),
                         ),
                         const SizedBox(width: 8),
@@ -213,7 +271,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: _StatCard(
                             title: 'Ditutup',
                             value: stats.closed,
-                            icon: Icons.archive_outlined,
+                            icon: Icons.check_circle_outline_rounded,
                             color: AppColors.closed,
                             gradient: const LinearGradient(colors: [Color(0xFF6B7280), Color(0xFF9CA3AF)]),
                           ).animate().fadeIn(delay: 500.ms).slideY(begin: 0.1),
@@ -265,16 +323,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     titleStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
                                   ),
                                   PieChartSectionData(
-                                    value: stats.inProgress.toDouble(),
-                                    title: '${stats.inProgress}',
-                                    color: AppColors.inProgress,
+                                    value: stats.assigned.toDouble(),
+                                    title: '${stats.assigned}',
+                                    color: AppColors.assigned,
                                     radius: 40,
                                     titleStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
                                   ),
                                   PieChartSectionData(
-                                    value: stats.resolved.toDouble(),
-                                    title: '${stats.resolved}',
-                                    color: AppColors.resolved,
+                                    value: stats.inProgress.toDouble(),
+                                    title: '${stats.inProgress}',
+                                    color: AppColors.inProgress,
                                     radius: 40,
                                     titleStyle: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
                                   ),
@@ -297,9 +355,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               children: [
                                 _ChartLegend(color: AppColors.open, label: 'Baru', value: stats.open),
                                 const SizedBox(height: 10),
-                                _ChartLegend(color: AppColors.inProgress, label: 'Diproses', value: stats.inProgress),
+                                _ChartLegend(color: AppColors.assigned, label: 'Ditugaskan', value: stats.assigned),
                                 const SizedBox(height: 10),
-                                _ChartLegend(color: AppColors.resolved, label: 'Selesai', value: stats.resolved),
+                                _ChartLegend(color: AppColors.inProgress, label: 'Diproses', value: stats.inProgress),
                                 const SizedBox(height: 10),
                                 _ChartLegend(color: AppColors.closed, label: 'Ditutup', value: stats.closed),
                               ],
@@ -349,8 +407,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 }
 
 class _StatCard extends StatelessWidget {

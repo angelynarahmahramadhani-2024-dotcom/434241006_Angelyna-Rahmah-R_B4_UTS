@@ -1,19 +1,59 @@
 import 'package:flutter/material.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import '../../../../core/theme/app_colors.dart';
-import '../../../../core/services/supabase_service.dart';
 import '../../../../core/widgets/status_badge.dart';
 import '../../../../core/utils/date_formatter.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../domain/entities/ticket_entity.dart';
 import '../../domain/entities/comment_entity.dart';
 import '../../../tracking/domain/entities/ticket_log.dart';
+import '../../domain/usecases/get_ticket_by_id_usecase.dart';
+import '../../domain/usecases/get_comments_usecase.dart';
+import '../../domain/usecases/get_logs_usecase.dart';
+import '../../domain/usecases/add_comment_usecase.dart';
+import '../../domain/usecases/update_ticket_status_usecase.dart';
+import '../../domain/usecases/assign_ticket_usecase.dart';
+import '../../domain/usecases/accept_ticket_usecase.dart';
+import '../../domain/usecases/delete_ticket_usecase.dart';
+import '../../domain/usecases/get_helpdesk_users_usecase.dart';
+import '../../data/repositories/supabase_ticket_repository.dart';
 
 class TicketDetailScreen extends StatefulWidget {
   final int ticketId;
+  final GetTicketByIdUseCase getTicketByIdUseCase;
+  final GetCommentsUseCase getCommentsUseCase;
+  final GetLogsUseCase getLogsUseCase;
+  final AddCommentUseCase addCommentUseCase;
+  final UpdateTicketStatusUseCase updateTicketStatusUseCase;
+  final AssignTicketUseCase assignTicketUseCase;
+  final AcceptTicketUseCase acceptTicketUseCase;
+  final DeleteTicketUseCase deleteTicketUseCase;
+  final GetHelpdeskUsersUseCase getHelpdeskUsersUseCase;
 
-  const TicketDetailScreen({super.key, required this.ticketId});
+  TicketDetailScreen({
+    super.key,
+    required this.ticketId,
+    GetTicketByIdUseCase? getTicketByIdUseCase,
+    GetCommentsUseCase? getCommentsUseCase,
+    GetLogsUseCase? getLogsUseCase,
+    AddCommentUseCase? addCommentUseCase,
+    UpdateTicketStatusUseCase? updateTicketStatusUseCase,
+    AssignTicketUseCase? assignTicketUseCase,
+    AcceptTicketUseCase? acceptTicketUseCase,
+    DeleteTicketUseCase? deleteTicketUseCase,
+    GetHelpdeskUsersUseCase? getHelpdeskUsersUseCase,
+  })  : getTicketByIdUseCase = getTicketByIdUseCase ?? GetTicketByIdUseCase(SupabaseTicketRepository()),
+        getCommentsUseCase = getCommentsUseCase ?? GetCommentsUseCase(SupabaseTicketRepository()),
+        getLogsUseCase = getLogsUseCase ?? GetLogsUseCase(SupabaseTicketRepository()),
+        addCommentUseCase = addCommentUseCase ?? AddCommentUseCase(SupabaseTicketRepository()),
+        updateTicketStatusUseCase = updateTicketStatusUseCase ?? UpdateTicketStatusUseCase(SupabaseTicketRepository()),
+        assignTicketUseCase = assignTicketUseCase ?? AssignTicketUseCase(SupabaseTicketRepository()),
+        acceptTicketUseCase = acceptTicketUseCase ?? AcceptTicketUseCase(SupabaseTicketRepository()),
+        deleteTicketUseCase = deleteTicketUseCase ?? DeleteTicketUseCase(SupabaseTicketRepository()),
+        getHelpdeskUsersUseCase = getHelpdeskUsersUseCase ?? GetHelpdeskUsersUseCase(SupabaseTicketRepository());
 
   @override
   State<TicketDetailScreen> createState() => _TicketDetailScreenState();
@@ -35,9 +75,9 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
   }
 
   Future<void> _loadData() async {
-    final t = await SupabaseService.getTicketById(widget.ticketId);
-    final c = await SupabaseService.getCommentsForTicket(widget.ticketId);
-    final l = await SupabaseService.getLogsForTicket(widget.ticketId);
+    final t = await widget.getTicketByIdUseCase.call(widget.ticketId);
+    final c = await widget.getCommentsUseCase.call(widget.ticketId);
+    final l = await widget.getLogsUseCase.call(widget.ticketId);
     if (mounted) {
       setState(() {
         ticket = t;
@@ -74,16 +114,48 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
       appBar: AppBar(
         title: Text('Tiket #${t.id}'),
         actions: [
-          if (isStaff)
+          // Sembunyikan semua aksi jika status CLOSED
+          if (t.status != 'closed' && isStaff)
             PopupMenuButton<String>(
               icon: const Icon(Icons.more_vert_rounded),
               onSelected: (value) => _handleAction(value),
-              itemBuilder: (context) => [
-                const PopupMenuItem(value: 'assign', child: Text('Tugaskan')),
-                const PopupMenuItem(value: 'in_progress', child: Text('Tandai Diproses')),
-                const PopupMenuItem(value: 'resolved', child: Text('Tandai Selesai')),
-                const PopupMenuItem(value: 'closed', child: Text('Tutup Tiket')),
-              ],
+              itemBuilder: (context) {
+                final items = <PopupMenuItem<String>>[];
+
+                if (user?.isAdmin == true) {
+                  // Admin + OPEN → Terima Tiket
+                  if (t.status == 'open') {
+                    items.add(const PopupMenuItem(
+                      value: 'accept',
+                      child: Text('Terima Tiket'),
+                    ));
+                  }
+                  // Admin + ASSIGNED → Tugaskan Helpdesk
+                  if (t.status == 'assigned') {
+                    items.add(const PopupMenuItem(
+                      value: 'assign',
+                      child: Text('Tugaskan Helpdesk'),
+                    ));
+                  }
+                  // Admin: selalu bisa delete (kecuali closed, sudah di-guard di atas)
+                  items.add(const PopupMenuItem(
+                    value: 'delete',
+                    child: Text('Hapus Tiket', style: TextStyle(color: AppColors.critical)),
+                  ));
+                }
+
+                if (user?.isHelpdesk == true) {
+                  // Helpdesk + IN_PROGRESS + assigned ke dirinya → Selesai
+                  if (t.status == 'in_progress' && t.assigneeId == user?.id) {
+                    items.add(const PopupMenuItem(
+                      value: 'closed',
+                      child: Text('Selesai / Finish Pekerjaan'),
+                    ));
+                  }
+                }
+
+                return items;
+              },
             ),
         ],
       ),
@@ -204,15 +276,66 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                         const SizedBox(height: 8),
                         Wrap(
                           spacing: 8,
+                          runSpacing: 8,
                           children: t.attachmentUrls.map((url) {
-                            return Container(
-                              width: 80,
-                              height: 80,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.primaryContainer,
+                            final lower = url.toLowerCase();
+                            final isImage = lower.endsWith('.jpg') ||
+                                lower.endsWith('.jpeg') ||
+                                lower.endsWith('.png') ||
+                                lower.endsWith('.gif') ||
+                                lower.endsWith('.webp');
+                            return GestureDetector(
+                              onTap: () => _showAttachment(context, url, isImage),
+                              child: ClipRRect(
                                 borderRadius: BorderRadius.circular(12),
+                                child: isImage
+                                    ? CachedNetworkImage(
+                                        imageUrl: url,
+                                        width: 80,
+                                        height: 80,
+                                        fit: BoxFit.cover,
+                                        placeholder: (_, __) => Container(
+                                          width: 80,
+                                          height: 80,
+                                          color: theme.colorScheme.primaryContainer,
+                                          child: const Center(
+                                            child: SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(strokeWidth: 2),
+                                            ),
+                                          ),
+                                        ),
+                                        errorWidget: (_, __, ___) => Container(
+                                          width: 80,
+                                          height: 80,
+                                          color: theme.colorScheme.primaryContainer,
+                                          child: const Icon(Icons.broken_image_outlined),
+                                        ),
+                                      )
+                                    : Container(
+                                        width: 80,
+                                        height: 80,
+                                        decoration: BoxDecoration(
+                                          color: theme.colorScheme.primaryContainer,
+                                          borderRadius: BorderRadius.circular(12),
+                                        ),
+                                        child: Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Icon(Icons.insert_drive_file_outlined,
+                                                size: 28, color: theme.colorScheme.primary),
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              url.split('/').last.split('_').last,
+                                              style: const TextStyle(fontSize: 8),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                               ),
-                              child: const Icon(Icons.image_outlined),
                             );
                           }).toList(),
                         ),
@@ -286,7 +409,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                           IconButton.filled(
                             onPressed: () async {
                               if (_commentCtrl.text.isNotEmpty) {
-                                final newComment = await SupabaseService.addComment(
+                                final newComment = await widget.addCommentUseCase.call(
                                   ticketId: widget.ticketId,
                                   authorId: user?.id ?? 'usr-003',
                                   authorName: user?.fullName ?? 'User',
@@ -294,7 +417,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                                   body: _commentCtrl.text,
                                 );
                                 if (newComment != null) {
-                                  final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+                                  final updatedLogs = await widget.getLogsUseCase.call(widget.ticketId);
                                   setState(() {
                                     comments.add(newComment);
                                     logs = updatedLogs;
@@ -338,25 +461,45 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
     String message;
     
     switch (action) {
-      case 'assign':
-        _showAssignDialog();
-        return;
-      case 'in_progress':
-      case 'resolved':
-      case 'closed':
-        final updated = await SupabaseService.updateTicketStatus(
+      case 'accept':
+        // Admin menerima tiket (OPEN → ASSIGNED)
+        final updated = await widget.acceptTicketUseCase.call(
           ticketId: widget.ticketId,
-          newStatus: action,
-          actorId: user?.id ?? 'usr-002',
-          actorName: user?.fullName ?? 'Helpdesk',
+          actorId: user?.id ?? '',
+          actorName: user?.fullName ?? 'Admin',
         );
         if (updated != null) {
-          final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+          final updatedLogs = await widget.getLogsUseCase.call(widget.ticketId);
           setState(() {
             ticket = updated;
             logs = updatedLogs;
           });
-          message = 'Status tiket diubah ke "${updated.statusLabel}"';
+          message = 'Tiket berhasil diterima';
+        } else {
+          message = 'Gagal menerima tiket';
+        }
+        break;
+      case 'assign':
+        _showAssignDialog();
+        return;
+      case 'delete':
+        _confirmDeleteTicket();
+        return;
+      case 'closed':
+        // Helpdesk menyelesaikan tiket (IN_PROGRESS → CLOSED)
+        final updated = await widget.updateTicketStatusUseCase.call(
+          ticketId: widget.ticketId,
+          newStatus: 'closed',
+          actorId: user?.id ?? '',
+          actorName: user?.fullName ?? 'Helpdesk',
+        );
+        if (updated != null) {
+          final updatedLogs = await widget.getLogsUseCase.call(widget.ticketId);
+          setState(() {
+            ticket = updated;
+            logs = updatedLogs;
+          });
+          message = 'Pekerjaan berhasil diselesaikan!';
         } else {
           message = 'Gagal mengubah status';
         }
@@ -371,12 +514,12 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
 
   void _showAssignDialog() {
     final user = context.read<AuthBloc>().currentUser;
-    SupabaseService.getHelpdeskUsers().then((helpdeskUsers) {
+    widget.getHelpdeskUsersUseCase.call().then((helpdeskUsers) {
       showDialog(
         context: context,
         builder: (ctx) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Tugaskan Tiket'),
+          title: const Text('Pilih Staff Helpdesk'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: helpdeskUsers.map((u) {
@@ -386,10 +529,10 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                   child: Text(u.initials, style: const TextStyle(fontSize: 13)),
                 ),
                 title: Text(u.fullName),
-                subtitle: Text(u.roleLabel),
+                subtitle: Text(u.email),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  final updated = await SupabaseService.assignTicket(
+                  final updated = await widget.assignTicketUseCase.call(
                     ticketId: widget.ticketId,
                     assigneeId: u.id,
                     assigneeName: u.fullName,
@@ -397,7 +540,7 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
                     actorName: user?.fullName ?? 'Admin',
                   );
                   if (updated != null) {
-                    final updatedLogs = await SupabaseService.getLogsForTicket(widget.ticketId);
+                    final updatedLogs = await widget.getLogsUseCase.call(widget.ticketId);
                     setState(() {
                       ticket = updated;
                       logs = updatedLogs;
@@ -418,6 +561,72 @@ class _TicketDetailScreenState extends State<TicketDetailScreen> with SingleTick
         ),
       );
     });
+  }
+
+  void _showAttachment(BuildContext context, String url, bool isImage) {
+    if (!isImage) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File non-gambar: buka di browser')),
+      );
+      return;
+    }
+    showDialog(
+      context: context,
+      builder: (_) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: CachedNetworkImage(
+            imageUrl: url,
+            fit: BoxFit.contain,
+            placeholder: (_, __) => const SizedBox(
+              height: 200,
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            errorWidget: (_, __, ___) => const SizedBox(
+              height: 200,
+              child: Center(child: Icon(Icons.error_outline, size: 48, color: Colors.white)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// #9: Hapus tiket (admin only)
+  void _confirmDeleteTicket() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Hapus Tiket'),
+        content: Text('Apakah Anda yakin ingin menghapus tiket #${ticket!.id}? Semua komentar, log, dan notifikasi terkait juga akan dihapus.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              final success = await widget.deleteTicketUseCase.call(ticket!.id);
+              if (success && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Tiket berhasil dihapus'),
+                    backgroundColor: AppColors.resolved,
+                  ),
+                );
+                context.pop(true);
+              }
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: AppColors.critical),
+            child: const Text('Hapus'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

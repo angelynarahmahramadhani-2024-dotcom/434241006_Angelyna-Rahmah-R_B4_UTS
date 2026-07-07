@@ -32,7 +32,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_formKey.currentState!.validate()) {
       context.read<AuthBloc>().add(
             AuthLoginRequested(
-              username: _usernameCtrl.text.trim(),
+              emailOrUsername: _usernameCtrl.text.trim(),
               password: _passwordCtrl.text,
             ),
           );
@@ -130,10 +130,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             AppTextField(
                               controller: _usernameCtrl,
-                              label: 'Username',
-                              hint: 'Masukkan username',
+                              label: 'Email atau Username',
+                              hint: 'Masukkan email atau username',
                               prefixIcon: Icons.person_outline_rounded,
-                              validator: Validators.username,
+                              validator: (v) => Validators.required(v, 'Email/Username'),
                             ),
                             const SizedBox(height: 18),
                             AppTextField(

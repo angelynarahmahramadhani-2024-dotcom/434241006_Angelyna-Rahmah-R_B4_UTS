@@ -107,7 +107,7 @@ class ProfileScreen extends StatelessWidget {
 
               const SizedBox(height: 28),
 
-              // ── Settings Section ──
+               // ── Settings Section ──
               _SectionTitle(title: 'Pengaturan'),
               const SizedBox(height: 10),
 
@@ -119,13 +119,10 @@ class ProfileScreen extends StatelessWidget {
                         ? Icons.dark_mode_rounded
                         : Icons.light_mode_rounded,
                     title: 'Mode Gelap',
-                    subtitle: themeMode == ThemeMode.dark
-                        ? 'Aktif'
-                        : 'Nonaktif',
+                    subtitle: themeMode == ThemeMode.dark ? 'Aktif' : 'Nonaktif',
                     trailing: Switch(
                       value: themeMode == ThemeMode.dark,
-                      onChanged: (_) =>
-                          context.read<ThemeCubit>().toggleTheme(),
+                      onChanged: (_) => context.read<ThemeCubit>().toggleTheme(),
                       activeTrackColor: AppColors.primary,
                     ),
                   );
@@ -145,12 +142,10 @@ class ProfileScreen extends StatelessWidget {
                 icon: Icons.language_rounded,
                 title: 'Bahasa',
                 subtitle: 'Bahasa Indonesia',
-                onTap: () {},
+                onTap: () {
+                  _showLanguageDialog(context);
+                },
               ).animate().fadeIn(delay: 200.ms),
-
-              const SizedBox(height: 20),
-              _SectionTitle(title: 'Lainnya'),
-              const SizedBox(height: 10),
 
               _SettingsTile(
                 icon: Icons.info_outline_rounded,
@@ -159,10 +154,9 @@ class ProfileScreen extends StatelessWidget {
                 onTap: () {
                   showAboutDialog(
                     context: context,
-                    applicationName: 'HelpDesk',
+                    applicationName: 'HelpDesk UAS',
                     applicationVersion: '1.0.0',
-                    applicationLegalese:
-                        '© 2026 Universitas Airlangga\nDIV Teknik Informatika',
+                    applicationLegalese: '© 2026 Universitas Airlangga\nDIV Teknik Informatika',
                     applicationIcon: Container(
                       padding: const EdgeInsets.all(8),
                       decoration: BoxDecoration(
@@ -182,9 +176,22 @@ class ProfileScreen extends StatelessWidget {
               _SettingsTile(
                 icon: Icons.help_outline_rounded,
                 title: 'Bantuan & FAQ',
-                subtitle: 'Pusat bantuan',
-                onTap: () {},
+                subtitle: 'Pusat bantuan penggunaan aplikasi',
+                onTap: () {
+                  _showHelpDialog(context);
+                },
               ).animate().fadeIn(delay: 300.ms),
+
+              // Admin: Kelola Pengguna (#8)
+              if (user?.isAdmin == true)
+                _SettingsTile(
+                  icon: Icons.people_outline_rounded,
+                  title: 'Kelola Pengguna',
+                  subtitle: 'Lihat, ubah role, nonaktifkan user',
+                  onTap: () {
+                    context.push('/admin/users');
+                  },
+                ).animate().fadeIn(delay: 350.ms),
 
               const SizedBox(height: 20),
 
@@ -215,6 +222,57 @@ class ProfileScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  void _showLanguageDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Pilih Bahasa'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('Bahasa Indonesia'),
+              leading: const Icon(Icons.check, color: AppColors.primary),
+              onTap: () => Navigator.pop(ctx),
+            ),
+            ListTile(
+              title: const Text('English (Static)'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Bahasa Inggris belum tersedia untuk saat ini.'),
+                    backgroundColor: AppColors.primary,
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showHelpDialog(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Bantuan & FAQ'),
+        content: const Text(
+          'Untuk bantuan penggunaan sistem Helpdesk, silakan hubungi tim Administrator melalui email di admin@mail.com.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Tutup'),
+          ),
+        ],
       ),
     );
   }

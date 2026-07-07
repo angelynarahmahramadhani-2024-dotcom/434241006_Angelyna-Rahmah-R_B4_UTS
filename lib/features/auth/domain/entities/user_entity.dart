@@ -7,6 +7,7 @@ class UserEntity extends Equatable {
   final String email;
   final String role; // 'admin', 'helpdesk', 'user'
   final String? avatarUrl;
+  final bool isActive;
   final DateTime createdAt;
 
   const UserEntity({
@@ -16,6 +17,7 @@ class UserEntity extends Equatable {
     required this.email,
     required this.role,
     this.avatarUrl,
+    this.isActive = true,
     required this.createdAt,
   });
 
@@ -46,5 +48,5 @@ class UserEntity extends Equatable {
   }
 
   @override
-  List<Object?> get props => [id, username, fullName, email, role, avatarUrl, createdAt];
+  List<Object?> get props => [id, username, fullName, email, role, avatarUrl, isActive, createdAt];
 }

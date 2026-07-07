@@ -12,10 +12,11 @@ class AppColors {
 
   // ── Status Colors ──
   static const Color open = Color(0xFF3B82F6);           // Blue 500
+  static const Color assigned = Color(0xFF8B5CF6);       // Violet 500
   static const Color inProgress = Color(0xFFF59E0B);     // Amber 500
-  static const Color resolved = Color(0xFF10B981);       // Emerald 500
   static const Color closed = Color(0xFF6B7280);         // Gray 500
   static const Color critical = Color(0xFFEF4444);       // Red 500
+  static const Color resolved = Color(0xFF10B981);       // Emerald 500 (dipakai sebagai warna sukses)
 
   // ── Priority Colors ──
   static const Color priorityLow = Color(0xFF6EE7B7);
@@ -64,10 +65,10 @@ class AppColors {
     switch (status) {
       case 'open':
         return open;
+      case 'assigned':
+        return assigned;
       case 'in_progress':
         return inProgress;
-      case 'resolved':
-        return resolved;
       case 'closed':
         return closed;
       default:

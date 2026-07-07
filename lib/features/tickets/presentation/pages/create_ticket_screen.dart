@@ -1,16 +1,38 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/utils/validators.dart';
-import '../../../../core/services/supabase_service.dart';
+import '../../domain/usecases/create_ticket_usecase.dart';
+import '../../domain/usecases/upload_file_usecase.dart';
+import '../../data/repositories/supabase_ticket_repository.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 
+/// Model internal untuk file yang dipilih user (belum diupload)
+class _PickedFile {
+  final String name;
+  final Uint8List bytes;
+  final bool isImage;
+
+  _PickedFile({required this.name, required this.bytes, required this.isImage});
+}
+
 class CreateTicketScreen extends StatefulWidget {
-  const CreateTicketScreen({super.key});
+  final CreateTicketUseCase createTicketUseCase;
+  final UploadFileUseCase uploadFileUseCase;
+
+  CreateTicketScreen({
+    super.key,
+    CreateTicketUseCase? createTicketUseCase,
+    UploadFileUseCase? uploadFileUseCase,
+  })  : createTicketUseCase = createTicketUseCase ?? CreateTicketUseCase(SupabaseTicketRepository()),
+        uploadFileUseCase = uploadFileUseCase ?? UploadFileUseCase(SupabaseTicketRepository());
 
   @override
   State<CreateTicketScreen> createState() => _CreateTicketScreenState();
@@ -23,7 +45,9 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
   String _category = 'general';
   String _priority = 'medium';
   bool _isSubmitting = false;
-  final List<String> _attachments = [];
+
+  /// File yang dipilih user (belum diupload)
+  final List<_PickedFile> _pickedFiles = [];
 
   final _categories = const [
     {'value': 'network', 'label': 'Jaringan', 'icon': Icons.wifi_outlined},
@@ -47,6 +71,74 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
     super.dispose();
   }
 
+  // ── Picker Methods ──
+
+  Future<void> _pickFromGallery() async {
+    try {
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        imageQuality: 85,
+      );
+      if (image != null) {
+        final bytes = await image.readAsBytes();
+        setState(() {
+          _pickedFiles.add(_PickedFile(name: image.name, bytes: bytes, isImage: true));
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak dapat mengakses galeri. Periksa izin aplikasi di pengaturan.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickFromCamera() async {
+    try {
+      final image = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1920,
+        maxHeight: 1080,
+        imageQuality: 85,
+      );
+      if (image != null) {
+        final bytes = await image.readAsBytes();
+        setState(() {
+          _pickedFiles.add(_PickedFile(name: image.name, bytes: bytes, isImage: true));
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak dapat mengakses kamera. Periksa izin kamera di pengaturan.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      withData: true,
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'png', 'jpg', 'jpeg', 'gif', 'webp'],
+    );
+    if (result != null && result.files.isNotEmpty) {
+      final file = result.files.first;
+      if (file.bytes != null) {
+        final ext = file.extension?.toLowerCase() ?? '';
+        final isImage = ['png', 'jpg', 'jpeg', 'gif', 'webp'].contains(ext);
+        setState(() {
+          _pickedFiles.add(_PickedFile(name: file.name, bytes: file.bytes!, isImage: isImage));
+        });
+      }
+    }
+  }
+
+  // ── Submit ──
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -54,15 +146,33 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
 
     final user = context.read<AuthBloc>().currentUser;
 
+    // Upload semua file ke Supabase Storage
+    final List<String> attachmentUrls = [];
+    for (final file in _pickedFiles) {
+      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      final safeName = file.name.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final path = 'tickets/${timestamp}_$safeName';
+
+      final url = await widget.uploadFileUseCase.call(
+        bucket: 'ticket-attachments',
+        path: path,
+        fileBytes: file.bytes,
+      );
+
+      if (url != null) {
+        attachmentUrls.add(url);
+      }
+    }
+
     // Buat tiket di SupabaseService
-    await SupabaseService.createTicket(
+    await widget.createTicketUseCase.call(
       title: _titleCtrl.text.trim(),
       description: _descCtrl.text.trim(),
       category: _category,
       priority: _priority,
-      reporterId: user?.id ?? 'usr-003',
+      reporterId: user?.id ?? '',
       reporterName: user?.fullName ?? 'User',
-      attachmentUrls: _attachments,
+      attachmentUrls: attachmentUrls,
     );
 
     if (mounted) {
@@ -205,50 +315,90 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
                   _AttachmentButton(
                     icon: Icons.photo_library_outlined,
                     label: 'Galeri',
-                    onTap: () {
-                      setState(() => _attachments.add('image_${_attachments.length + 1}.jpg'));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Gambar ditambahkan (demo)')),
-                      );
-                    },
+                    onTap: _pickFromGallery,
                   ),
                   const SizedBox(width: 10),
                   _AttachmentButton(
                     icon: Icons.camera_alt_outlined,
                     label: 'Kamera',
-                    onTap: () {
-                      setState(() => _attachments.add('camera_${_attachments.length + 1}.jpg'));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Foto ditambahkan (demo)')),
-                      );
-                    },
+                    onTap: _pickFromCamera,
                   ),
                   const SizedBox(width: 10),
                   _AttachmentButton(
                     icon: Icons.attach_file_rounded,
                     label: 'File',
-                    onTap: () {
-                      setState(() => _attachments.add('file_${_attachments.length + 1}.pdf'));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('File ditambahkan (demo)')),
-                      );
-                    },
+                    onTap: _pickFile,
                   ),
                 ],
               ).animate().fadeIn(delay: 400.ms),
 
-              if (_attachments.isNotEmpty) ...[
+              // Preview lampiran yang dipilih
+              if (_pickedFiles.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: _attachments.asMap().entries.map((entry) {
-                    return Chip(
-                      label: Text(entry.value, style: const TextStyle(fontSize: 11)),
-                      deleteIcon: const Icon(Icons.close, size: 16),
-                      onDeleted: () {
-                        setState(() => _attachments.removeAt(entry.key));
-                      },
+                  children: _pickedFiles.asMap().entries.map((entry) {
+                    final file = entry.value;
+                    return Stack(
+                      children: [
+                        // Preview
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: file.isImage
+                              ? Image.memory(
+                                  file.bytes,
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                )
+                              : Container(
+                                  width: 80,
+                                  height: 80,
+                                  decoration: BoxDecoration(
+                                    color: theme.colorScheme.primaryContainer,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Icon(
+                                        Icons.insert_drive_file_outlined,
+                                        size: 28,
+                                        color: theme.colorScheme.primary,
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        file.name.length > 10
+                                            ? '${file.name.substring(0, 10)}…'
+                                            : file.name,
+                                        style: TextStyle(
+                                          fontSize: 8,
+                                          color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                        // Tombol hapus
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: GestureDetector(
+                            onTap: () => setState(() => _pickedFiles.removeAt(entry.key)),
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: const BoxDecoration(
+                                color: AppColors.critical,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(Icons.close, size: 14, color: Colors.white),
+                            ),
+                          ),
+                        ),
+                      ],
                     );
                   }).toList(),
                 ),
@@ -258,7 +408,9 @@ class _CreateTicketScreenState extends State<CreateTicketScreen> {
 
               // Submit Button
               AppGradientButton(
-                label: 'Kirim Tiket',
+                label: _isSubmitting && _pickedFiles.isNotEmpty
+                    ? 'Mengupload & Mengirim...'
+                    : 'Kirim Tiket',
                 icon: Icons.send_rounded,
                 isLoading: _isSubmitting,
                 onPressed: _submit,

@@ -15,10 +15,10 @@ class StatusBadge extends StatelessWidget {
     switch (status) {
       case 'open':
         return 'Baru';
+      case 'assigned':
+        return 'Ditugaskan';
       case 'in_progress':
         return 'Diproses';
-      case 'resolved':
-        return 'Selesai';
       case 'closed':
         return 'Ditutup';
       default:
@@ -30,12 +30,12 @@ class StatusBadge extends StatelessWidget {
     switch (status) {
       case 'open':
         return Icons.fiber_new_rounded;
+      case 'assigned':
+        return Icons.person_add_alt_1_rounded;
       case 'in_progress':
         return Icons.autorenew_rounded;
-      case 'resolved':
-        return Icons.check_circle_outline_rounded;
       case 'closed':
-        return Icons.archive_outlined;
+        return Icons.check_circle_outline_rounded;
       default:
         return Icons.help_outline;
     }

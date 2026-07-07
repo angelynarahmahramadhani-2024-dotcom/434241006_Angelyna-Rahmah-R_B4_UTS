@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS tickets (
   description TEXT NOT NULL,
   category TEXT NOT NULL CHECK (category IN ('network', 'hardware', 'software', 'account', 'general')),
   priority TEXT NOT NULL DEFAULT 'medium' CHECK (priority IN ('low', 'medium', 'high', 'critical')),
-  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_progress', 'resolved', 'closed')),
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'assigned', 'in_progress', 'closed')),
   reporter_id TEXT NOT NULL REFERENCES users(id),
   reporter_name TEXT,
   assignee_id TEXT REFERENCES users(id),

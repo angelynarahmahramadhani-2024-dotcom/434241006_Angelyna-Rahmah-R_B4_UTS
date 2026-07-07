@@ -6,7 +6,7 @@ class TicketEntity extends Equatable {
   final String description;
   final String category;
   final String priority; // 'low', 'medium', 'high', 'critical'
-  final String status;   // 'open', 'in_progress', 'resolved', 'closed'
+  final String status;   // 'open', 'assigned', 'in_progress', 'closed'
   final String reporterId;
   final String? reporterName;
   final String? assigneeId;
@@ -35,10 +35,10 @@ class TicketEntity extends Equatable {
     switch (status) {
       case 'open':
         return 'Baru';
+      case 'assigned':
+        return 'Ditugaskan';
       case 'in_progress':
         return 'Diproses';
-      case 'resolved':
-        return 'Selesai';
       case 'closed':
         return 'Ditutup';
       default:

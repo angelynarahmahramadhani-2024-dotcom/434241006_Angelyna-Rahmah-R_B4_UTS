@@ -12,6 +12,7 @@ import '../../features/tickets/presentation/pages/create_ticket_screen.dart';
 import '../../features/notifications/presentation/pages/notification_screen.dart';
 import '../../features/tracking/presentation/pages/tracking_screen.dart';
 import '../../features/profile/presentation/pages/profile_screen.dart';
+import '../../features/admin/presentation/pages/admin_users_screen.dart';
 
 final _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -67,7 +68,7 @@ GoRouter createRouter(AuthBloc authBloc) {
             routes: [
               GoRoute(
                 path: '/dashboard',
-                builder: (_, __) => const DashboardScreen(),
+                builder: (_, __) => DashboardScreen(),
               ),
             ],
           ),
@@ -75,7 +76,7 @@ GoRouter createRouter(AuthBloc authBloc) {
             routes: [
               GoRoute(
                 path: '/tickets',
-                builder: (_, __) => const TicketListScreen(),
+                builder: (_, __) => TicketListScreen(),
               ),
             ],
           ),
@@ -83,7 +84,7 @@ GoRouter createRouter(AuthBloc authBloc) {
             routes: [
               GoRoute(
                 path: '/tracking',
-                builder: (_, __) => const TrackingScreen(),
+                builder: (_, __) => TrackingScreen(),
               ),
             ],
           ),
@@ -110,12 +111,17 @@ GoRouter createRouter(AuthBloc authBloc) {
       GoRoute(
         path: '/create-ticket',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, __) => const CreateTicketScreen(),
+        builder: (_, __) => CreateTicketScreen(),
       ),
       GoRoute(
         path: '/notifications',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (_, __) => const NotificationScreen(),
+        builder: (_, __) => NotificationScreen(),
+      ),
+      GoRoute(
+        path: '/admin/users',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (_, __) => AdminUsersScreen(),
       ),
     ],
   );

@@ -99,7 +99,7 @@ class MockDataService {
           'Saya lupa password email kampus (@unair.ac.id). Mohon di-reset agar bisa login kembali ke portal akademik.',
       category: 'account',
       priority: 'high',
-      status: 'resolved',
+      status: 'closed',
       reporterId: 'usr-004',
       reporterName: 'Ahmad Pratama',
       assigneeId: 'usr-002',
@@ -157,7 +157,7 @@ class MockDataService {
           'Antivirus di PC lab komputer 2 sudah expired. Perlu diupdate lisensi dan database virus untuk keamanan.',
       category: 'software',
       priority: 'high',
-      status: 'resolved',
+      status: 'closed',
       reporterId: 'usr-004',
       reporterName: 'Ahmad Pratama',
       assigneeId: 'usr-001',
@@ -283,8 +283,8 @@ class MockDataService {
     return TicketStats(
       total: _tickets.length,
       open: _tickets.where((t) => t.status == 'open').length,
+      assigned: _tickets.where((t) => t.status == 'assigned').length,
       inProgress: _tickets.where((t) => t.status == 'in_progress').length,
-      resolved: _tickets.where((t) => t.status == 'resolved').length,
       closed: _tickets.where((t) => t.status == 'closed').length,
     );
   }
